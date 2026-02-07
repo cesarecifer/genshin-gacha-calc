@@ -50,7 +50,6 @@
     .section-title.resource { color: #4ade80; }
     .section-title.char { color: #60a5fa; }
     .section-title.weapon { color: #c084fc; }
-    .section-title.order { color: #fbbf24; }
     
     .form-row {
       display: flex;
@@ -96,22 +95,6 @@
       font-size: 0.85rem;
       color: #ccc;
       cursor: pointer;
-    }
-    .radio-group {
-      display: flex;
-      gap: 20px;
-      margin-top: 8px;
-    }
-    .radio-group label {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 0.9rem;
-      color: #ccc;
-      cursor: pointer;
-    }
-    .radio-group input[type="radio"] {
-      accent-color: #ffd700;
     }
     
     button.calc-btn {
@@ -242,6 +225,23 @@
       color: #fbbf24;
     }
     
+    /* 各档位分布样式 */
+    .tier-dist {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .tier-item {
+      background: rgba(255,255,255,0.1);
+      padding: 4px 8px;
+      border-radius: 4px;
+      font-size: 0.8rem;
+    }
+    .tier-item b {
+      color: #4ade80;
+    }
+    
     .tip {
       margin-top: 20px;
       padding: 12px;
@@ -319,21 +319,6 @@
       <div class="checkbox-row">
         <input id="weaponUpGuaranteed" type="checkbox">
         <label for="weaponUpGuaranteed">当前为UP保底（上次出了常驻武器）</label>
-      </div>
-    </div>
-    
-    <!-- 抽卡顺序 -->
-    <div class="section">
-      <div class="section-title order">📋 抽卡顺序</div>
-      <div class="radio-group">
-        <label>
-          <input type="radio" name="pullOrder" value="char_first" checked>
-          先抽角色，再抽武器
-        </label>
-        <label>
-          <input type="radio" name="pullOrder" value="weapon_first">
-          先抽武器，再抽角色
-        </label>
       </div>
     </div>
     

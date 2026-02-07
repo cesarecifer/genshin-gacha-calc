@@ -498,14 +498,114 @@ function strategyStats(distFirst, cdfFirst, distSecond, cdfSecond, B) {
   return { pFirst, pBoth, pOnlyFirst, pOnlySecond, pNone };
 }
 
+// ===================== 各档位概率分布计算 =====================
+
+// 计算角色池获得 0, 1, 2, ..., maxTarget 个UP角色各自所需抽数的 S 分布
+function buildCharSDistributions(maxTarget, pity, isGuaranteed, radianceCount) {
+  const maxPull = 90;
+  const stdWait = buildStdWaitDist(p5AtPullChar, maxPull);
+  const waitFromPity = buildWaitFromPity(pity, p5AtPullChar, maxPull);
+  
+  const results = [];
+  for (let t = 0; t <= maxTarget; t++) {
+    if (t === 0) {
+      results.push({ dist: [1.0], cdf: [1.0] });
+    } else {
+      const PM = buildMDistributionChar(t, isGuaranteed, radianceCount);
+      const { dist, cdf } = buildSDistribution(pity, PM, stdWait, waitFromPity);
+      results.push({ dist, cdf });
+    }
+  }
+  return results;
+}
+
+// 计算武器池获得 0, 1, 2, ..., maxTarget 把定轨武器各自所需抽数的 S 分布
+function buildWeaponSDistributions(maxTarget, pity, fatePoints, isUpGuaranteed) {
+  const maxPull = 80;
+  const stdWait = buildStdWaitDist(p5AtPullWeapon, maxPull);
+  const waitFromPity = buildWaitFromPity(pity, p5AtPullWeapon, maxPull);
+  
+  const results = [];
+  for (let t = 0; t <= maxTarget; t++) {
+    if (t === 0) {
+      results.push({ dist: [1.0], cdf: [1.0] });
+    } else {
+      const PM = buildMDistributionWeapon(t, fatePoints, isUpGuaranteed);
+      const { dist, cdf } = buildSDistribution(pity, PM, stdWait, waitFromPity);
+      results.push({ dist, cdf });
+    }
+  }
+  return results;
+}
+
+// 计算严格策略下各档位的概率分布
+// 返回: { firstDist: [p0, p1, ...], secondDist: [p0, p1, ...] }
+// firstDist[k] = 拿到恰好 k 个第一目标的概率
+// secondDist[j] = 拿到恰好 j 个第二目标的概率
+function calcTierDistribution(firstSDistributions, secondSDistributions, B) {
+  const maxFirst = firstSDistributions.length - 1;
+  const maxSecond = secondSDistributions.length - 1;
+  
+  // 计算拿到恰好 k 个第一目标的概率
+  // P(恰好k个) = P(S_k <= B) - P(S_{k+1} <= B)
+  const firstDist = new Array(maxFirst + 1).fill(0);
+  for (let k = 0; k <= maxFirst; k++) {
+    const pAtLeastK = cdfAt(firstSDistributions[k].cdf, B);
+    const pAtLeastKPlus1 = k < maxFirst ? cdfAt(firstSDistributions[k + 1].cdf, B) : 0;
+    firstDist[k] = Math.max(0, pAtLeastK - pAtLeastKPlus1);
+  }
+  
+  // 计算拿到恰好 j 个第二目标的概率
+  // 需要对所有可能的第一目标数量 k 求和
+  // P(恰好j个第二) = Σ_k P(恰好k个第一) * P(恰好j个第二 | 用了S_k抽在第一目标)
+  const secondDist = new Array(maxSecond + 1).fill(0);
+  
+  for (let k = 0; k <= maxFirst; k++) {
+    const pK = firstDist[k];
+    if (pK < 1e-12) continue;
+    
+    const firstSDist = firstSDistributions[k].dist;
+    
+    // 对于每个可能的第一目标消耗抽数 x
+    for (let x = 0; x < firstSDist.length; x++) {
+      const pX = firstSDist[x];
+      if (pX < 1e-12) continue;
+      
+      const remaining = B - x;
+      if (remaining < 0) continue;
+      
+      // 剩余资源能拿到恰好 j 个第二目标的概率
+      for (let j = 0; j <= maxSecond; j++) {
+        const pAtLeastJ = cdfAt(secondSDistributions[j].cdf, remaining);
+        const pAtLeastJPlus1 = j < maxSecond ? cdfAt(secondSDistributions[j + 1].cdf, remaining) : 0;
+        const pExactlyJ = Math.max(0, pAtLeastJ - pAtLeastJPlus1);
+        
+        secondDist[j] += pK * (pX / cdfAt(firstSDistributions[k].cdf, B)) * pExactlyJ;
+      }
+    }
+  }
+  
+  // 归一化（处理浮点误差）
+  const sumFirst = firstDist.reduce((a, b) => a + b, 0);
+  if (sumFirst > 0) {
+    for (let i = 0; i < firstDist.length; i++) firstDist[i] /= sumFirst;
+  }
+  
+  const sumSecond = secondDist.reduce((a, b) => a + b, 0);
+  if (sumSecond > 0) {
+    for (let i = 0; i < secondDist.length; i++) secondDist[i] /= sumSecond;
+  }
+  
+  return { firstDist, secondDist };
+}
+
 // ===================== 联合计算 =====================
 
 function computeCombinedStats(params) {
   const {
     gems, savedPulls,
     charPity, charGuaranteed, charRadiance, charTarget,
-    weaponPity, weaponFate, weaponUpGuaranteed, weaponTarget,
-    pullOrder // 'char_first' or 'weapon_first'
+    weaponPity, weaponFate, weaponUpGuaranteed, weaponTarget
   } = params;
 
   const pullsFromGems = Math.floor(gems / 160);
@@ -567,6 +667,8 @@ function computeCombinedStats(params) {
   // 只有当两个目标都 > 0 时才有策略对比的意义
   let strategyCharFirst = null;
   let strategyWeaponFirst = null;
+  let tierDistCharFirst = null;
+  let tierDistWeaponFirst = null;
   
   if (charTarget > 0 && weaponTarget > 0) {
     // 先角色后武器
@@ -582,6 +684,16 @@ function computeCombinedStats(params) {
       charResult.dist, charResult.cdf,
       totalPulls
     );
+    
+    // 各档位概率分布
+    const charSDistributions = buildCharSDistributions(charTarget, charPity, charGuaranteed, charRadiance);
+    const weaponSDistributions = buildWeaponSDistributions(weaponTarget, weaponPity, weaponFate, weaponUpGuaranteed);
+    
+    // 先角色后武器的各档位分布
+    tierDistCharFirst = calcTierDistribution(charSDistributions, weaponSDistributions, totalPulls);
+    
+    // 先武器后角色的各档位分布
+    tierDistWeaponFirst = calcTierDistribution(weaponSDistributions, charSDistributions, totalPulls);
   }
 
   // 当前资源的成功概率（两者都完成）
@@ -603,11 +715,16 @@ function computeCombinedStats(params) {
     totalPulls100,
     charResult,
     weaponResult,
+    charTarget,
+    weaponTarget,
     combinedDist,
     combinedCDF,
     // 策略对比
     strategyCharFirst,
-    strategyWeaponFirst
+    strategyWeaponFirst,
+    // 各档位概率分布
+    tierDistCharFirst,
+    tierDistWeaponFirst
   };
 }
 
@@ -641,9 +758,6 @@ function onCalculate() {
   const weaponFate = parseInt(document.getElementById("weaponFate").value || "0", 10);
   const weaponUpGuaranteed = document.getElementById("weaponUpGuaranteed").checked;
   const weaponTarget = parseInt(document.getElementById("weaponTarget").value || "0", 10);
-
-  // 抽卡顺序
-  const pullOrder = document.querySelector('input[name="pullOrder"]:checked').value;
 
   const errorEl = document.getElementById("error");
   const resultEl = document.getElementById("result");
@@ -684,8 +798,7 @@ function onCalculate() {
       weaponPity,
       weaponFate,
       weaponUpGuaranteed,
-      weaponTarget,
-      pullOrder
+      weaponTarget
     });
 
     let html = `
@@ -751,6 +864,39 @@ function onCalculate() {
     if (stats.strategyCharFirst && stats.strategyWeaponFirst) {
       const cf = stats.strategyCharFirst;
       const wf = stats.strategyWeaponFirst;
+      const tcf = stats.tierDistCharFirst;
+      const twf = stats.tierDistWeaponFirst;
+      
+      // 生成各档位分布的 HTML
+      function renderTierDist(tierDist, firstLabel, secondLabel, firstMax, secondMax) {
+        let html = '';
+        const firstUnit = firstLabel === '武器' ? '把' : '个';
+        const secondUnit = secondLabel === '武器' ? '把' : '个';
+        
+        // 第一目标分布
+        html += `<div style="margin-top:8px;"><b>${firstLabel}分布：</b></div>`;
+        html += '<div class="tier-dist">';
+        for (let i = 0; i <= firstMax; i++) {
+          const p = tierDist.firstDist[i] || 0;
+          if (p >= 0.0001) {
+            html += `<span class="tier-item">${i}${firstUnit}: <b>${formatPercent(p)}</b></span>`;
+          }
+        }
+        html += '</div>';
+        
+        // 第二目标分布
+        html += `<div style="margin-top:8px;"><b>${secondLabel}分布：</b></div>`;
+        html += '<div class="tier-dist">';
+        for (let j = 0; j <= secondMax; j++) {
+          const p = tierDist.secondDist[j] || 0;
+          if (p >= 0.0001) {
+            html += `<span class="tier-item">${j}${secondUnit}: <b>${formatPercent(p)}</b></span>`;
+          }
+        }
+        html += '</div>';
+        
+        return html;
+      }
       
       html += `
         <div class="result-section strategy-section">
@@ -778,6 +924,7 @@ function onCalculate() {
                 <span>都没拿到：</span>
                 <b>${formatPercent(cf.pNone)}</b>
               </div>
+              ${tcf ? renderTierDist(tcf, '角色', '武器', stats.charTarget, stats.weaponTarget) : ''}
             </div>
             
             <div class="strategy-card">
@@ -798,6 +945,7 @@ function onCalculate() {
                 <span>都没拿到：</span>
                 <b>${formatPercent(wf.pNone)}</b>
               </div>
+              ${twf ? renderTierDist(twf, '武器', '角色', stats.weaponTarget, stats.charTarget) : ''}
             </div>
           </div>
         </div>
