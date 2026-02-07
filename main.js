@@ -461,6 +461,43 @@ function computeWeaponPullsDist(params) {
   return { dist, cdf, pulls90, pulls95, pulls999, pulls100 };
 }
 
+// ===================== 策略计算工具函数 =====================
+
+// 安全获取 CDF 值
+function cdfAt(cdf, n) {
+  if (n < 0) return 0;
+  if (n >= cdf.length) return 1;
+  return cdf[n];
+}
+
+// 计算 P(S_A + S_B <= B)：两者都完成的概率
+function probBoth(distA, cdfB, B) {
+  let p = 0;
+  const maxX = Math.min(B, distA.length - 1);
+  for (let x = 0; x <= maxX; x++) {
+    const px = distA[x];
+    if (!px) continue;
+    p += px * cdfAt(cdfB, B - x);
+  }
+  return p;
+}
+
+// 计算严格策略 A→B 的各项概率
+function strategyStats(distFirst, cdfFirst, distSecond, cdfSecond, B) {
+  // 至少拿到第一个目标的概率
+  const pFirst = cdfAt(cdfFirst, B);
+  // 两者都拿到的概率（顺序无关）
+  const pBoth = probBoth(distFirst, cdfSecond, B);
+  // 只拿到第一个（第二个没拿到）
+  const pOnlyFirst = Math.max(0, pFirst - pBoth);
+  // 只拿到第二个（在严格策略下不可能，因为不完成第一个就不会抽第二个）
+  const pOnlySecond = 0;
+  // 两个都没拿到
+  const pNone = Math.max(0, 1 - pFirst);
+
+  return { pFirst, pBoth, pOnlyFirst, pOnlySecond, pNone };
+}
+
 // ===================== 联合计算 =====================
 
 function computeCombinedStats(params) {
@@ -489,7 +526,7 @@ function computeCombinedStats(params) {
     targetCopies: weaponTarget
   });
 
-  // 联合分布：卷积两个分布
+  // 联合分布：卷积两个分布（顺序不影响总抽数分布）
   let combinedDist;
   if (charTarget <= 0 && weaponTarget <= 0) {
     combinedDist = [1.0];
@@ -498,7 +535,6 @@ function computeCombinedStats(params) {
   } else if (weaponTarget <= 0) {
     combinedDist = charResult.dist;
   } else {
-    // 根据顺序卷积（顺序不影响总抽数分布，只影响展示）
     combinedDist = convolve(charResult.dist, weaponResult.dist);
   }
 
@@ -527,6 +563,28 @@ function computeCombinedStats(params) {
   // 100%把握 = 理论最坏情况（各池最坏情况之和）
   const totalPulls100 = charResult.pulls100 + weaponResult.pulls100;
 
+  // ===================== 策略对比计算 =====================
+  // 只有当两个目标都 > 0 时才有策略对比的意义
+  let strategyCharFirst = null;
+  let strategyWeaponFirst = null;
+  
+  if (charTarget > 0 && weaponTarget > 0) {
+    // 先角色后武器
+    strategyCharFirst = strategyStats(
+      charResult.dist, charResult.cdf,
+      weaponResult.dist, weaponResult.cdf,
+      totalPulls
+    );
+    
+    // 先武器后角色
+    strategyWeaponFirst = strategyStats(
+      weaponResult.dist, weaponResult.cdf,
+      charResult.dist, charResult.cdf,
+      totalPulls
+    );
+  }
+
+  // 当前资源的成功概率（两者都完成）
   let pSuccess = 0;
   if (totalPulls >= 0) {
     if (totalPulls >= combinedCDF.length) {
@@ -546,7 +604,10 @@ function computeCombinedStats(params) {
     charResult,
     weaponResult,
     combinedDist,
-    combinedCDF
+    combinedCDF,
+    // 策略对比
+    strategyCharFirst,
+    strategyWeaponFirst
   };
 }
 
@@ -681,6 +742,63 @@ function onCalculate() {
           </div>
           <div class="result-row" style="opacity:0.7;font-size:0.85em;">
             <span>💯 理论最坏：${stats.weaponResult.pulls100} 抽</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // 策略对比（只有当两个目标都 > 0 时才显示）
+    if (stats.strategyCharFirst && stats.strategyWeaponFirst) {
+      const cf = stats.strategyCharFirst;
+      const wf = stats.strategyWeaponFirst;
+      
+      html += `
+        <div class="result-section strategy-section">
+          <h3>🎯 策略对比（资源不足时的保底策略）</h3>
+          <p style="opacity:0.7;font-size:0.85em;margin-bottom:12px;">
+            顺序不影响"全都拿到"的概率，但会影响资源不足时优先保住哪个目标。
+          </p>
+          
+          <div class="strategy-compare">
+            <div class="strategy-card">
+              <h4>👤 先抽角色</h4>
+              <div class="strategy-row">
+                <span>至少拿到角色：</span>
+                <b>${formatPercent(cf.pFirst)}</b>
+              </div>
+              <div class="strategy-row">
+                <span>两者都拿到：</span>
+                <b>${formatPercent(cf.pBoth)}</b>
+              </div>
+              <div class="strategy-row">
+                <span>只拿到角色：</span>
+                <b>${formatPercent(cf.pOnlyFirst)}</b>
+              </div>
+              <div class="strategy-row" style="opacity:0.6;">
+                <span>都没拿到：</span>
+                <b>${formatPercent(cf.pNone)}</b>
+              </div>
+            </div>
+            
+            <div class="strategy-card">
+              <h4>🗡️ 先抽武器</h4>
+              <div class="strategy-row">
+                <span>至少拿到武器：</span>
+                <b>${formatPercent(wf.pFirst)}</b>
+              </div>
+              <div class="strategy-row">
+                <span>两者都拿到：</span>
+                <b>${formatPercent(wf.pBoth)}</b>
+              </div>
+              <div class="strategy-row">
+                <span>只拿到武器：</span>
+                <b>${formatPercent(wf.pOnlyFirst)}</b>
+              </div>
+              <div class="strategy-row" style="opacity:0.6;">
+                <span>都没拿到：</span>
+                <b>${formatPercent(wf.pNone)}</b>
+              </div>
+            </div>
           </div>
         </div>
       `;

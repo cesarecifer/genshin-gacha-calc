@@ -206,6 +206,42 @@
       font-size: 0.85rem;
     }
     
+    /* 策略对比样式 */
+    .result-section.strategy-section {
+      background: rgba(251,191,36,0.1);
+    }
+    .result-section.strategy-section h3 {
+      color: #fbbf24;
+    }
+    .strategy-compare {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .strategy-card {
+      flex: 1;
+      min-width: 200px;
+      background: rgba(0,0,0,0.2);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .strategy-card h4 {
+      margin: 0 0 10px 0;
+      font-size: 0.95rem;
+      color: #e0e0e0;
+      border-bottom: 1px solid #444;
+      padding-bottom: 6px;
+    }
+    .strategy-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85rem;
+      margin: 6px 0;
+    }
+    .strategy-row b {
+      color: #fbbf24;
+    }
+    
     .tip {
       margin-top: 20px;
       padding: 12px;
@@ -311,7 +347,9 @@
       • <b>角色池</b>：50/50 + 大保底 + 捕获明光（连歪3次后下次小保底必不歪，计数器归1）<br>
       • <b>武器池</b>：75%出UP武器（各37.5%）+ UP保底（歪常驻后下次必出UP之一）+ 定轨（命定值满1必出定轨）<br>
       • <b>捕获明光计数</b>：每歪一次+1，不歪-1（最小0），触发后归1。填当前累计歪了几次（0~3）<br>
-      • <b>90%/95%/100%</b>：有这么大概率能在该抽数内完成所有目标
+      • <b>90%/95%/99.9%</b>：有这么大概率能在该抽数内完成所有目标<br>
+      • <b>💯理论最坏</b>：每次都歪到底的极端情况，实际几乎不可能发生<br>
+      • <b>策略对比</b>：顺序不影响"全都拿到"的概率，但资源不足时，先抽谁决定了优先保住谁
     </div>
   </div>
   
