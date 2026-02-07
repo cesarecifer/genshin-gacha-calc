@@ -354,11 +354,37 @@ function findUpperQuantile(cdf, alpha) {
 
 // ===================== 单池计算 =====================
 
+// 计算理论最坏情况抽数
+function calcCharWorstCase(targetCopies, isGuaranteed, pity) {
+  const maxPull = 90;
+  // 每个UP角色最坏需要 2 个5★（小保底歪 + 大保底）
+  // 但如果已经大保底，最坏只需 1 个5★
+  let worstCaseM = 0;
+  let currentGuaranteed = isGuaranteed;
+  
+  for (let i = 0; i < targetCopies; i++) {
+    if (currentGuaranteed) {
+      worstCaseM += 1; // 大保底只需1个5★
+      currentGuaranteed = false;
+    } else {
+      worstCaseM += 2; // 小保底最坏：歪 + 大保底
+      // 出UP后还是小保底状态
+    }
+  }
+  
+  // 每个5★最坏情况：从当前垫抽开始，最多还需要 (90 - pity) 抽
+  // 然后每次出金后重置，最坏又是90抽
+  const remainingFirst = maxPull - pity;
+  if (worstCaseM === 0) return 0;
+  if (worstCaseM === 1) return remainingFirst;
+  return remainingFirst + (worstCaseM - 1) * maxPull;
+}
+
 function computeCharacterPullsDist(params) {
   const { pity, isGuaranteed, radianceCount, targetCopies } = params;
   
   if (targetCopies <= 0) {
-    return { dist: [1.0], cdf: [1.0], pulls90: 0, pulls95: 0, pulls100: 0 };
+    return { dist: [1.0], cdf: [1.0], pulls90: 0, pulls95: 0, pulls999: 0, pulls100: 0 };
   }
 
   const maxPull = 90;
@@ -370,16 +396,52 @@ function computeCharacterPullsDist(params) {
 
   const pulls90 = findUpperQuantile(cdf, 0.9);
   const pulls95 = findUpperQuantile(cdf, 0.95);
-  const pulls100 = findUpperQuantile(cdf, 0.9999);
+  const pulls999 = findUpperQuantile(cdf, 0.999);
+  
+  // 100%把握 = 理论最坏情况（所有软保底都不触发，纯吃硬保底）
+  const pulls100 = calcCharWorstCase(targetCopies, isGuaranteed, pity);
 
-  return { dist, cdf, pulls90, pulls95, pulls100 };
+  return { dist, cdf, pulls90, pulls95, pulls999, pulls100 };
+}
+
+// 计算武器池理论最坏情况
+function calcWeaponWorstCase(targetCopies, fatePoints, isUpGuaranteed, pity) {
+  const maxPull = 80;
+  // 武器池最坏情况：每次出金都吃满定轨
+  // 定轨值满1时必出定轨，所以最多需要 2 个5★ 获得1把定轨武器
+  // 但如果当前命定值=1且是UP保底，可能情况不同
+  
+  let worstCaseM = 0;
+  let currentFate = fatePoints;
+  let currentUpGuar = isUpGuaranteed;
+  
+  for (let i = 0; i < targetCopies; i++) {
+    if (currentFate === 1) {
+      // 命定值满，下次必出定轨
+      worstCaseM += 1;
+      currentFate = 0;
+      currentUpGuar = false;
+    } else {
+      // 最坏：出另一把UP（命定值+1），然后下次必出定轨
+      // 或者出常驻（命定值+1），然后UP保底出UP之一，再出定轨
+      // 最坏需要 2 个5★
+      worstCaseM += 2;
+      currentFate = 0;
+      currentUpGuar = false;
+    }
+  }
+  
+  const remainingFirst = maxPull - pity;
+  if (worstCaseM === 0) return 0;
+  if (worstCaseM === 1) return remainingFirst;
+  return remainingFirst + (worstCaseM - 1) * maxPull;
 }
 
 function computeWeaponPullsDist(params) {
   const { pity, fatePoints, isUpGuaranteed, targetCopies } = params;
   
   if (targetCopies <= 0) {
-    return { dist: [1.0], cdf: [1.0], pulls90: 0, pulls95: 0, pulls100: 0 };
+    return { dist: [1.0], cdf: [1.0], pulls90: 0, pulls95: 0, pulls999: 0, pulls100: 0 };
   }
 
   const maxPull = 80;
@@ -391,9 +453,12 @@ function computeWeaponPullsDist(params) {
 
   const pulls90 = findUpperQuantile(cdf, 0.9);
   const pulls95 = findUpperQuantile(cdf, 0.95);
-  const pulls100 = findUpperQuantile(cdf, 0.9999);
+  const pulls999 = findUpperQuantile(cdf, 0.999);
+  
+  // 100%把握 = 理论最坏情况
+  const pulls100 = calcWeaponWorstCase(targetCopies, fatePoints, isUpGuaranteed, pity);
 
-  return { dist, cdf, pulls90, pulls95, pulls100 };
+  return { dist, cdf, pulls90, pulls95, pulls999, pulls100 };
 }
 
 // ===================== 联合计算 =====================
@@ -457,7 +522,10 @@ function computeCombinedStats(params) {
 
   const totalPulls90 = findUpperQuantile(combinedCDF, 0.9);
   const totalPulls95 = findUpperQuantile(combinedCDF, 0.95);
-  const totalPulls100 = findUpperQuantile(combinedCDF, 0.9999);
+  const totalPulls999 = findUpperQuantile(combinedCDF, 0.999);
+  
+  // 100%把握 = 理论最坏情况（各池最坏情况之和）
+  const totalPulls100 = charResult.pulls100 + weaponResult.pulls100;
 
   let pSuccess = 0;
   if (totalPulls >= 0) {
@@ -473,6 +541,7 @@ function computeCombinedStats(params) {
     pSuccess,
     totalPulls90,
     totalPulls95,
+    totalPulls999,
     totalPulls100,
     charResult,
     weaponResult,
@@ -573,7 +642,11 @@ function onCalculate() {
           <span>${formatShortage(stats.totalPulls, stats.totalPulls95)}</span>
         </div>
         <div class="result-row">
-          <span>100% 把握需要：<b>${stats.totalPulls100}</b> 抽</span>
+          <span>99.9% 把握需要：<b>${stats.totalPulls999}</b> 抽</span>
+          <span>${formatShortage(stats.totalPulls, stats.totalPulls999)}</span>
+        </div>
+        <div class="result-row" style="opacity:0.7;font-size:0.9em;">
+          <span>💯 理论最坏：${stats.totalPulls100} 抽（所有软保底失效）</span>
           <span>${formatShortage(stats.totalPulls, stats.totalPulls100)}</span>
         </div>
       </div>
@@ -585,9 +658,12 @@ function onCalculate() {
         <div class="result-section char-section">
           <h3>👤 角色池（${charTarget} 个UP角色）</h3>
           <div class="result-row">
-            <span>90% 把握：<b>${stats.charResult.pulls90}</b> 抽</span>
-            <span>95% 把握：<b>${stats.charResult.pulls95}</b> 抽</span>
-            <span>100% 把握：<b>${stats.charResult.pulls100}</b> 抽</span>
+            <span>90%：<b>${stats.charResult.pulls90}</b> 抽</span>
+            <span>95%：<b>${stats.charResult.pulls95}</b> 抽</span>
+            <span>99.9%：<b>${stats.charResult.pulls999}</b> 抽</span>
+          </div>
+          <div class="result-row" style="opacity:0.7;font-size:0.85em;">
+            <span>💯 理论最坏：${stats.charResult.pulls100} 抽</span>
           </div>
         </div>
       `;
@@ -599,9 +675,12 @@ function onCalculate() {
         <div class="result-section weapon-section">
           <h3>🗡️ 武器池（${weaponTarget} 把定轨武器）</h3>
           <div class="result-row">
-            <span>90% 把握：<b>${stats.weaponResult.pulls90}</b> 抽</span>
-            <span>95% 把握：<b>${stats.weaponResult.pulls95}</b> 抽</span>
-            <span>100% 把握：<b>${stats.weaponResult.pulls100}</b> 抽</span>
+            <span>90%：<b>${stats.weaponResult.pulls90}</b> 抽</span>
+            <span>95%：<b>${stats.weaponResult.pulls95}</b> 抽</span>
+            <span>99.9%：<b>${stats.weaponResult.pulls999}</b> 抽</span>
+          </div>
+          <div class="result-row" style="opacity:0.7;font-size:0.85em;">
+            <span>💯 理论最坏：${stats.weaponResult.pulls100} 抽</span>
           </div>
         </div>
       `;
