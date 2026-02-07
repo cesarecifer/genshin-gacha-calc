@@ -1,0 +1,11 @@
+{
+  "name": "genshin-gacha-calculator",
+  "version": "1.0.0",
+  "description": "原神抽卡资源规划计算器 - 支持角色池捕获明光和武器池定轨",
+  "scripts": {
+    "start": "serve ."
+  },
+  "devDependencies": {
+    "serve": "^14.2.1"
+  }
+}
